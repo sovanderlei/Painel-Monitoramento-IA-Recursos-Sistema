@@ -1,0 +1,17 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: order-agent-service
+  ai:
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      chat:
+        model: ${OLLAMA_MODEL:qwen2.5-coder:3b}
+        options:
+          model: ${OLLAMA_MODEL:qwen2.5-coder:3b}
+          temperature: 0.1
+
+analyzer:
+  url: http://localhost:8081/api/telemetry

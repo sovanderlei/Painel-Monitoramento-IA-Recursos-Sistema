@@ -1,0 +1,169 @@
+<div class="container">
+  <header class="topbar">
+    <div>
+      <h1>Painel de Monitoramento de IA e Recursos do Sistema</h1>
+      <p class="subtitle">
+        Acompanhe o que os assistentes de IA estão fazendo, quanto consomem e se o sistema está ficando pesado.
+        Veja o consumo de mensagens/tokens, gastos estimados, memória usada e alertas se algum robô entrar em loop.
+      </p>
+    </div>
+    <button (click)="fetchMetrics()" class="btn-refresh">Atualizar Agora</button>
+  </header>
+
+  @if (error()) {
+    <div class="banner-error">{{ error() }}</div>
+  }
+
+  @if (data(); as d) {
+    <section class="kpi-grid">
+      <div class="card">
+        <span class="label">Fluxos Agênticos</span>
+        <strong class="value">{{ d.totalFlows }}</strong>
+      </div>
+      <div class="card">
+        <span class="label">Total de Tokens</span>
+        <strong class="value">{{ totalTokens() | number }}</strong>
+        <small>In: {{ d.totalInputTokens | number }} | Out: {{ d.totalOutputTokens | number }}</small>
+      </div>
+      <div class="card">
+        <span class="label">Custo Estimado (USD)</span>
+        <strong class="value">${{ d.estimatedCostUsd | number:'1.4-4' }}</strong>
+      </div>
+      <div class="card">
+        <span class="label">Pico JVM Heap</span>
+        <strong class="value" [class.danger]="d.maxHeapUsagePercent > 80">
+          {{ d.maxHeapUsagePercent | number:'1.1-1' }}%
+        </strong>
+      </div>
+      <div class="card">
+        <span class="label">Latência Média / Etapa</span>
+        <strong class="value">{{ d.avgLatencyMs | number:'1.0-0' }} ms</strong>
+      </div>
+    </section>
+
+    <section class="chart-grid">
+      <div class="panel chart-card">
+        <h3>Tokens por fluxo</h3>
+        <p class="chart-sub">Input vs output, top 8 fluxos recentes</p>
+        <app-hbar-chart [series]="tokenSeries" [rows]="tokensByTrace()"
+                        ariaLabel="Tokens de input e output por fluxo agêntico" />
+      </div>
+
+      <div class="panel chart-card">
+        <h3>Iterações do loop por fluxo</h3>
+        <p class="chart-sub">Chamadas LLM/tool por trace; acima de 3 gera LOOP_RISK</p>
+        <app-hbar-chart [series]="iterationSeries" [rows]="iterationsByTrace()" [format]="int"
+                        [threshold]="{ value: 3, label: 'LOOP_RISK > 3' }"
+                        ariaLabel="Iterações do loop agêntico por fluxo" />
+      </div>
+
+      <div class="panel chart-card">
+        <h3>JVM Heap por etapa</h3>
+        <p class="chart-sub">% do heap máximo usado após cada chamada ao LLM</p>
+        <app-line-chart [points]="heapSeries()" seriesLabel="Heap usado" unit="%" tickUnit="%"
+                        [fixedMax]="100" [format]="pct1"
+                        [threshold]="{ value: 80, label: 'MEMORY_PRESSURE > 80%' }"
+                        ariaLabel="Uso de heap da JVM por etapa" />
+      </div>
+
+      <div class="panel chart-card">
+        <h3>Mensagens no contexto por etapa</h3>
+        <p class="chart-sub">Tamanho do histórico enviado ao modelo</p>
+        <app-line-chart [points]="contextSeries()" seriesLabel="Mensagens" [format]="int"
+                        [threshold]="{ value: 15, label: 'CONTEXT_BLOAT > 15' }"
+                        ariaLabel="Mensagens no contexto por etapa" />
+      </div>
+
+      <div class="panel chart-card">
+        <h3>Latência por etapa</h3>
+        <p class="chart-sub">Duração de cada chamada ao LLM</p>
+        <app-line-chart [points]="latencySeries()" seriesLabel="Duração" unit=" ms" [format]="int"
+                        ariaLabel="Latência de cada chamada ao LLM" />
+      </div>
+
+      <div class="panel chart-card">
+        <h3>Alertas por tipo</h3>
+        <p class="chart-sub">Anomalias detectadas pela ai-analyzer-api</p>
+        <app-hbar-chart [series]="alertSeries" [rows]="alertsByType()" [format]="int"
+                        ariaLabel="Quantidade de alertas por tipo" />
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Diagnóstico e Alertas ({{ d.alerts.length }})</h2>
+      @if (d.alerts.length === 0) {
+        <p class="empty">Nenhuma anomalia de loop, memória ou contexto detectada.</p>
+      } @else {
+        <ul class="alert-list">
+          @for (alert of d.alerts; track alert.traceId + alert.type) {
+            <li class="alert-item">
+              <span class="badge">{{ alert.type }}</span>
+              <span><strong>Trace:</strong> {{ alert.traceId | slice:0:8 }}... — {{ alert.message }}</span>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+
+    <section class="panel">
+      <h2>Análise por Fluxo Agêntico (Trace)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Trace ID</th>
+            <th>Iterações Loop</th>
+            <th>Tools Acionadas</th>
+            <th>Tokens</th>
+            <th>Latência Total</th>
+            <th>Pico Heap</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (t of d.traces; track t.traceId) {
+            <tr>
+              <td><code>{{ t.traceId | slice:0:12 }}...</code></td>
+              <td>{{ t.iterations }}</td>
+              <td>{{ t.toolsExecuted.length ? t.toolsExecuted.join(' -> ') : 'Nenhuma' }}</td>
+              <td>{{ t.totalTokens | number }}</td>
+              <td>{{ t.totalLatencyMs }} ms</td>
+              <td>
+                <div class="progress-bar">
+                  <div class="fill" [style.width.%]="t.peakHeapPercent" [class.high]="t.peakHeapPercent > 80"></div>
+                </div>
+                <small>{{ t.peakHeapPercent | number:'1.1-1' }}%</small>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <h2>Eventos de Telemetria Recentes</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Horário</th>
+            <th>Etapa</th>
+            <th>Msgs Contexto</th>
+            <th>Tokens (In/Out)</th>
+            <th>Heap Usado</th>
+            <th>Duração</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (ev of d.recentEvents; track ev.id) {
+            <tr>
+              <td>{{ ev.timestamp | date:'HH:mm:ss' }}</td>
+              <td>{{ ev.stepType }}</td>
+              <td>{{ ev.contextMessagesCount }}</td>
+              <td>{{ ev.inputTokens }} / {{ ev.outputTokens }}</td>
+              <td>{{ formatMb(ev.heapUsedBytes) }}</td>
+              <td>{{ ev.durationMs }} ms</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </section>
+  }
+</div>
